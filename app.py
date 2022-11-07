@@ -1,56 +1,84 @@
-from PyQt5.QtCore import Qt, QRect, QPoint
-from PyQt5.QtGui import QImage, QPixmap, QPalette, QPainter, QMouseEvent, QColor,QPen
+from PyQt5.QtCore import Qt
+from PyQt5.QtGui import QImage, QPixmap, QPalette, QPainter
 from PyQt5.QtPrintSupport import QPrintDialog, QPrinter
 from PyQt5.QtWidgets import QLabel, QSizePolicy, QScrollArea, QMessageBox, QMainWindow, QMenu, QAction, \
-    qApp, QFileDialog, QVBoxLayout, QHBoxLayout, QWidget, QPushButton,QDockWidget, QListWidget
+    qApp, QFileDialog, QHBoxLayout, QVBoxLayout, QSlider, QWidget, QDockWidget, QRadioButton, QPushButton, QLineEdit
 
-
+from viewer import QtImageViewer
 class QImageViewer(QMainWindow):
     def __init__(self):
         super().__init__()
 
         self.printer = QPrinter()
-        self.pixmap = None
-        self._painter = QPainter()
         self.scaleFactor = 0.0
-
-        self.imageLabel = QLabel()
-        self.imageLabel.setBackgroundRole(QPalette.Base)
-        self.imageLabel.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-        self.imageLabel.setScaledContents(True)
-
-        self.scrollArea = QScrollArea()
-        self.scrollArea.setBackgroundRole(QPalette.Dark)
-        self.scrollArea.setWidget(self.imageLabel)
-        self.scrollArea.setVisible(False)
-        self.items=QDockWidget('Dockable',self)
         self.widget = QWidget()
         hlayout = QHBoxLayout()
-        hlayout.addWidget(QPushButton('btn1'))
-        hlayout.addWidget(QPushButton('btn2'))
-        hlayout.addWidget(QPushButton('btn3'))
-        hlayout.addWidget(QPushButton('btn4'))
-        self.widget.setLayout(hlayout)
-        self.items.setWidget(self.widget)
-        self.items.setFloating(False)
-        self.addDockWidget(Qt.TopDockWidgetArea, self.items)
-        self.setCentralWidget(self.scrollArea)
+        self.cls = QRadioButton('close')
+        self.far = QRadioButton('far')
+        self.btn1 = QPushButton('do')
+        self.btn2 = QPushButton('fit')
+        self.angle = QLineEdit()
+        self.angle.returnPressed.connect(self.updateAngle)
+        hlayout.addWidget(self.cls)
+        hlayout.addWidget(self.far)
+        hlayout.addWidget(self.btn1)
+        hlayout.addWidget(self.btn2)
+        hlayout.addWidget(self.angle)
 
-        self.topleft = QPoint()
-        self.bottomright = QPoint()
+        hlayout2 = QHBoxLayout()
+        label = QLineEdit()
+        label.setText('Lower thresh')
+        label.setEnabled(False)
+        label.setFixedWidth(120)
+        hlayout2.addWidget(label)
+        self.lower_thresh = QSlider(Qt.Horizontal)
+        self.lower_thresh.setRange(0,100)
+        self.lower_thresh.setSingleStep(1)
+        self.lower_thresh.valueChanged[int].connect(self.setLowerThreshold)
+        hlayout2.addWidget(self.lower_thresh)
+        label2 = QLineEdit()
+        label2.setText('Upper thresh')
+        label2.setEnabled(False)
+        label2.setFixedWidth(120)
+        hlayout2.addWidget(label2)
+        self.upper_thresh = QSlider(Qt.Horizontal)
+        self.upper_thresh.setRange(101,255)
+        self.upper_thresh.setSingleStep(1)
+        self.upper_thresh.valueChanged[int].connect(self.setUpperThreshold)
+        hlayout2.addWidget(self.upper_thresh)
+        vlayout = QVBoxLayout()
+        vlayout.addLayout(hlayout)
+        vlayout.addLayout(hlayout2)
+        self.widget.setLayout(vlayout)
+        dock = QDockWidget()
+        dock.setWidget(self.widget)
+
+        self.view = QtImageViewer()
+
+        self.addDockWidget(Qt.TopDockWidgetArea, dock)
+        self.setCentralWidget(self.view)
+        
+        self.lower_threshold = 50
+        self.upper_threshold = 120
         self.createActions()
         self.createMenus()
 
         self.setWindowTitle("Image Viewer")
         self.resize(800, 600)
 
-    def updateWidthHeight(self):
-        self.width = self.imageLabel.size().width()
-        self.height = self.imageLabel.size().height()
+    def setLowerThreshold(self, value:int):
+        self.lower_threshold = value
+
+    def setUpperThreshold(self, value:int):
+        self.upper_threshold = value
+
+    def updateAngle(self):
+        angle = self.angle.text()
+        if angle.lstrip('-').isnumeric():
+            degree = float(angle)
 
     def open(self):
         options = QFileDialog.Options()
-        # fileName = QFileDialog.getOpenFileName(self, "Open File", QDir.currentPath())
         fileName, _ = QFileDialog.getOpenFileName(self, 'QFileDialog.getOpenFileName()', '',
                                                   'Images (*.png *.jpeg *.jpg *.bmp *.gif)', options=options)
         if fileName:
@@ -58,129 +86,11 @@ class QImageViewer(QMainWindow):
             if image.isNull():
                 QMessageBox.information(self, "Image Viewer", "Cannot load %s." % fileName)
                 return
-            self.pixmap = QPixmap.fromImage(image)
-            self.imageLabel.setPixmap(self.pixmap)
+            qpixmap = QPixmap.fromImage(image)
+            self.view.setImage(qpixmap)
             self.scaleFactor = 1.0
 
-            self.scrollArea.setVisible(True)
-            self.printAct.setEnabled(True)
-            self.fitToWindowAct.setEnabled(True)
-            self.updateActions()
 
-            if not self.fitToWindowAct.isChecked():
-                self.imageLabel.adjustSize()
-
-    def transform(self, pos:QPoint) -> QPoint :
-        return pos - self.centralWidget().pos()
-
-    def mousePressEvent(self, e: QMouseEvent):
-         if e.button() == Qt.LeftButton:
-            self.topleft = self.transform(e.pos())
-            print(self.topleft)
-
-
-    def mouseMoveEvent(self, e: QMouseEvent) -> None:
-        self.bottomright = self.transform(e.pos())
-        print(self.bottomright)
-        
-        self.update()
-
-    def mouseReleaseEvent(self, e: QMouseEvent):
-         if e.button() == Qt.LeftButton:
-            self.bottomright = self.transform(e.pos())
-            print(self.bottomright)
-            self.update()
-
-    def paintEvent(self,  e):
-        if self.pixmap is None:
-            return
-        if 1:
-            p = self._painter
-            p.begin(self)
-            p.drawPixmap(self.rect(), self.pixmap)
-            p.setRenderHint(QPainter.Antialiasing)
-            p.setRenderHint(QPainter.HighQualityAntialiasing)
-            p.setRenderHint(QPainter.SmoothPixmapTransform)
-            col = QColor(0, 255, 0)
-            pen = QPen(col)
-            # Try using integer sizes for smoother drawing(?)
-            pen.setWidth(2)
-            p.setPen(pen)
-            x = self.topleft.x()
-            y = self.topleft.y()
-            width = self.bottomright.x() - self.topleft.x()
-            height = self.bottomright.y() - self.topleft.y()
-            p.drawRect(x,y,width,height)
-
-            p.end()
-            
-        else:
-            qp = QPainter()
-            qp.begin(self.pixmap)
-            qp.setPen(QPen(Qt.green,  8, Qt.SolidLine))
-            #self.drawRect(qp)
-            col = QColor(0, 0, 0)
-            col.setNamedColor('#d4d4d4')
-            qp.setPen(col)
-            x = self.topleft.x()
-            y = self.topleft.y()
-            width = self.bottomright.x() - self.topleft.x()
-            height = self.bottomright.y() - self.topleft.y()
-            # qp.drawPixmap()  
-            qp.end()
-       
-        # p = self._painter
-        # p.begin(self.pixmap)
-        # p.setRenderHint(QPainter.Antialiasing)
-        # p.setRenderHint(QPainter.HighQualityAntialiasing)
-        # p.setRenderHint(QPainter.SmoothPixmapTransform)
-
-        # # p.scale(self.scale, self.scale)
-        # # p.translate(self.offsetToCenter())
-        # self.drawRect(p)
-        # #p.drawPixmap(0, 0, self.pixmap)
-        # p.end()
-       
-    def drawRect(self, qp):
-        col = QColor(0, 0, 0)
-        col.setNamedColor('#d4d4d4')
-        qp.setPen(col)
-        qp.setBrush(QColor(200, 0, 0))
-        x = self.topleft.x()
-        y = self.topleft.y()
-        width = self.bottomright.x() - self.topleft.x()
-        height = self.bottomright.y() - self.topleft.y()
-        qp.drawRect(x,y,width, height)
-
-
-    def print_(self):
-        dialog = QPrintDialog(self.printer, self)
-        if dialog.exec_():
-            painter = QPainter(self.printer)
-            rect = painter.viewport()
-            size = self.imageLabel.pixmap().size()
-            size.scale(rect.size(), Qt.KeepAspectRatio)
-            painter.setViewport(rect.x(), rect.y(), size.width(), size.height())
-            painter.setWindow(self.imageLabel.pixmap().rect())
-            painter.drawPixmap(0, 0, self.imageLabel.pixmap())
-
-    def zoomIn(self):
-        self.scaleImage(1.25)
-
-    def zoomOut(self):
-        self.scaleImage(0.8)
-
-    def normalSize(self):
-        self.imageLabel.adjustSize()
-        self.scaleFactor = 1.0
-
-    def fitToWindow(self):
-        fitToWindow = self.fitToWindowAct.isChecked()
-        self.scrollArea.setWidgetResizable(fitToWindow)
-        if not fitToWindow:
-            self.normalSize()
-
-        self.updateActions()
 
     def about(self):
         QMessageBox.about(self, "About Image Viewer",
@@ -200,29 +110,19 @@ class QImageViewer(QMainWindow):
 
     def createActions(self):
         self.openAct = QAction("&Open...", self, shortcut="Ctrl+O", triggered=self.open)
-        self.printAct = QAction("&Print...", self, shortcut="Ctrl+P", enabled=False, triggered=self.print_)
         self.exitAct = QAction("E&xit", self, shortcut="Ctrl+Q", triggered=self.close)
-        self.zoomInAct = QAction("Zoom &In (25%)", self, shortcut="Ctrl++", enabled=False, triggered=self.zoomIn)
-        self.zoomOutAct = QAction("Zoom &Out (25%)", self, shortcut="Ctrl+-", enabled=False, triggered=self.zoomOut)
-        self.normalSizeAct = QAction("&Normal Size", self, shortcut="Ctrl+S", enabled=False, triggered=self.normalSize)
-        self.fitToWindowAct = QAction("&Fit to Window", self, enabled=False, checkable=True, shortcut="Ctrl+F",
-                                      triggered=self.fitToWindow)
         self.aboutAct = QAction("&About", self, triggered=self.about)
         self.aboutQtAct = QAction("About &Qt", self, triggered=qApp.aboutQt)
 
     def createMenus(self):
         self.fileMenu = QMenu("&File", self)
         self.fileMenu.addAction(self.openAct)
-        self.fileMenu.addAction(self.printAct)
+
         self.fileMenu.addSeparator()
         self.fileMenu.addAction(self.exitAct)
 
         self.viewMenu = QMenu("&View", self)
-        self.viewMenu.addAction(self.zoomInAct)
-        self.viewMenu.addAction(self.zoomOutAct)
-        self.viewMenu.addAction(self.normalSizeAct)
         self.viewMenu.addSeparator()
-        self.viewMenu.addAction(self.fitToWindowAct)
 
         self.helpMenu = QMenu("&Help", self)
         self.helpMenu.addAction(self.aboutAct)
@@ -232,24 +132,7 @@ class QImageViewer(QMainWindow):
         self.menuBar().addMenu(self.viewMenu)
         self.menuBar().addMenu(self.helpMenu)
 
-    def updateActions(self):
-        self.zoomInAct.setEnabled(not self.fitToWindowAct.isChecked())
-        self.zoomOutAct.setEnabled(not self.fitToWindowAct.isChecked())
-        self.normalSizeAct.setEnabled(not self.fitToWindowAct.isChecked())
 
-    def scaleImage(self, factor):
-        self.scaleFactor *= factor
-        self.imageLabel.resize(self.scaleFactor * self.imageLabel.pixmap().size())
-
-        self.adjustScrollBar(self.scrollArea.horizontalScrollBar(), factor)
-        self.adjustScrollBar(self.scrollArea.verticalScrollBar(), factor)
-
-        self.zoomInAct.setEnabled(self.scaleFactor < 3.0)
-        self.zoomOutAct.setEnabled(self.scaleFactor > 0.333)
-
-    def adjustScrollBar(self, scrollBar, factor):
-        scrollBar.setValue(int(factor * scrollBar.value()
-                               + ((factor - 1) * scrollBar.pageStep() / 2)))
 
 
 if __name__ == '__main__':
