@@ -8,7 +8,7 @@ try:
 except ImportError:
     try:
         from PyQt5.QtCore import Qt, QRectF, QPoint, QPointF, pyqtSignal, QEvent, QSize
-        from PyQt5.QtGui import QImage, QPixmap, QPainterPath, QMouseEvent, QPainter, QPen
+        from PyQt5.QtGui import QImage, QPixmap, QPainterPath, QMouseEvent, QPainter, QPen, QTransform
         from PyQt5.QtWidgets import QGraphicsView, QGraphicsScene, QFileDialog, QSizePolicy, \
             QGraphicsItem, QGraphicsEllipseItem, QGraphicsRectItem, QGraphicsLineItem, QGraphicsPolygonItem
     except ImportError:
@@ -98,7 +98,7 @@ class QtImageViewer(QGraphicsView):
         # Image is displayed as a QPixmap in a QGraphicsScene attached to this QGraphicsView.
         self.scene = QGraphicsScene()
         self.setScene(self.scene)
-
+        self.transform = QTransform()
         # Better quality pixmap scaling?
         # self.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
 
@@ -115,16 +115,17 @@ class QtImageViewer(QGraphicsView):
         #   Qt.ScrollBarAlwaysOff: Never shows a scroll bar.
         #   Qt.ScrollBarAlwaysOn: Always shows a scroll bar.
         #   Qt.ScrollBarAsNeeded: Shows a scroll bar only when zoomed.
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
 
 
         self.leftMouseButtonPressed.connect(self.updateTopLeftPosition)
         self.leftMouseButtonReleased.connect(self.updateBottomRightPosition)
-        self.roiDrawn.connect(self.QImage2Ndarray)
+        self.roiDrawn.connect(self.setCropImage)
         self.topleft = None
         self.bottomright = None
         self.roiImage = None
+        self.orgnpimg = None
         # Interactions (set buttons to None to disable interactions)
         # !!! Events handled by interactions will NOT emit *MouseButton* signals.
         #     Note: regionZoomButton will still emit a *MouseButtonReleased signal on a click (i.e. tiny box).
@@ -156,6 +157,10 @@ class QtImageViewer(QGraphicsView):
 
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     
+    def reset(self, pattern):
+        self.orgnpimg = None
+        self.calib.reset(pattern)
+
     def updateTopLeftPosition(self,x,y):
         self.topleft = QPoint(int(x), int(y))
         print('top left:', self.topleft)
@@ -165,8 +170,18 @@ class QtImageViewer(QGraphicsView):
         print('bottom right:', self.bottomright)
         self.roiDrawn.emit(self.topleft, self.bottomright)
 
-    def QImage2Ndarray(self, topleft:QPoint, bottomright:QPoint) -> None:
+    def updateTransform(self, angle):
+        if self.orgnpimg is not None:
+            rotated_img = self.calib.rotateImage(self.orgnpimg, angle)
+            self.setImage(rotated_img)
+
+    
+    def QImage2Ndarray(self) -> np.ndarray :
         img = qimage2ndarray.rgb_view(self.image())
+        return img
+
+    def setCropImage(self, topleft:QPoint, bottomright:QPoint):
+        img = self.QImage2Ndarray()
         tx = topleft.x()
         ty = topleft.y()
         bx = bottomright.x()
@@ -176,8 +191,7 @@ class QtImageViewer(QGraphicsView):
         brx = max(tx, bx)
         bry = max(ty, by)
         self.calib.setRoiImage(img[tly:bry, tlx:brx], (tlx,tly))
-
-        
+    
     def sizeHint(self):
         return QSize(900, 600)
 
@@ -234,6 +248,7 @@ class QtImageViewer(QGraphicsView):
                 bytes = image.tobytes()
                 qimage = QImage(bytes, width, height, QImage.Format.Format_Grayscale8)
                 pixmap = QPixmap.fromImage(qimage)
+                
         else:
             raise RuntimeError("ImageViewer.setImage: Argument must be a QImage, QPixmap, or numpy.ndarray.")
         if self.hasImage():
@@ -245,7 +260,8 @@ class QtImageViewer(QGraphicsView):
         # !!! This will distort actual pixel data when zoomed way in.
         #     For scientific image analysis, you probably don't want this.
         # self._pixmap.setTransformationMode(Qt.SmoothTransformation)
-
+        if self.orgnpimg is None:
+            self.orgnpimg = self.QImage2Ndarray()
         self.setSceneRect(QRectF(pixmap.rect()))  # Set scene size to image size.
         self.updateViewer()
 
@@ -378,6 +394,9 @@ class QtImageViewer(QGraphicsView):
             # Clear current selection area (i.e. rubberband rect).
             self.scene.setSelectionArea(QPainterPath())
             self.setDragMode(QGraphicsView.DragMode.NoDrag)
+            scenePos = self.mapToScene(event.pos())
+            if event.button() == Qt.MouseButton.LeftButton:
+                self.leftMouseButtonReleased.emit(scenePos.x(), scenePos.y())
             # If zoom box is 3x3 screen pixels or smaller, do not zoom and proceed to process as a click release.
             zoomPixelWidth = abs(event.pos().x() - self._pixelPosition.x())
             zoomPixelHeight = abs(event.pos().y() - self._pixelPosition.y())
@@ -388,9 +407,6 @@ class QtImageViewer(QGraphicsView):
                     self.viewChanged.emit()
                     event.accept()
                     self._isZooming = False
-                    scenePos = self.mapToScene(event.pos())
-                    if event.button() == Qt.MouseButton.LeftButton:
-                        self.leftMouseButtonReleased.emit(scenePos.x(), scenePos.y())
                     return
 
         # Finish panning?

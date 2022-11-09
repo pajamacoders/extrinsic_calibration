@@ -195,7 +195,7 @@ def find_lines(blur, canny, vis=True):
             cv2.waitKey(0)
     return line_models
 
-def clustering_corners(blur, canny, corners, size:tuple[int,int]):
+def clustering_corners(blur, canny, corners, size:tuple):
     tmp_pts=np.append(corners, np.ones(corners.shape[0]).reshape(-1,1), axis=-1)
     lines = find_lines(blur, canny)
     sorted_lines = []
@@ -213,10 +213,10 @@ def clustering_corners(blur, canny, corners, size:tuple[int,int]):
         raise Exception('fail clustering. Lines are not found.')
     return np.array(sorted_lines).reshape(-1,2)
         
-def findCorners_v2(img:np.ndarray, size:tuple[int,int], vis:bool=False):
+def findCorners_v2(img:np.ndarray, size:tuple, vis:bool=False):
     gray = cv2.cvtColor(img,cv2.COLOR_BGR2GRAY)
     blur = cv2.GaussianBlur(gray, (5,5), 1)
-    canny = cv2.Canny(blur, 150,220)
+    
     blur = np.float32(blur)
     h,w = blur.shape
     dst = cv2.cornerHarris(blur,5,5,0.04)
@@ -231,7 +231,23 @@ def findCorners_v2(img:np.ndarray, size:tuple[int,int], vis:bool=False):
     # define the criteria to stop and refine the corners
     criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 100, 0.001)
     corners = cv2.cornerSubPix(blur,np.float32(refined_points),(5,5),(-1,-1),criteria)
+
+    ######
+    blur = blur.astype(np.uint8)
+    dx = cv2.Sobel(blur,-1,1,0, delta=128)
+    dy = cv2.Sobel(blur,-1,0,1, delta=128)
+    abs_dx = dx.astype(np.int)-128
+    abs_dx = np.abs(abs_dx)
+    abs_dy = dy.astype(np.int)-128
+    abs_dy = np.abs(abs_dy)
+    mask = abs_dy>abs_dx
+    abs_dy[~mask]=0
+    abs_dy[abs_dy<abs_dy[abs_dy!=0].mean()]=0
+
+    canny = cv2.Canny(blur, 150,220)
+    canny[abs_dy==0]=0
     corners = remove_out_lier(corners, canny)
+    ######
     try:
         corners = clustering_corners(blur, canny, corners, size)
     except Exception as e:
