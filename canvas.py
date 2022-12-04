@@ -28,10 +28,10 @@ class Calib:
 
     def setWorldPoints(self, tlx,tly,tlz, isClose):
         if isClose=='close':
-            self.cls_wrd_pts=np.array([[tlx+50*x, tly, tlz-50*z] for z in range(4) for x in range(6)])
+            self.cls_wrd_pts=np.array([[tlx+50*x, tly, tlz-50*z] for z in range(4) for x in range(6)], dtype=np.float64)
             print('cls', self.cls_wrd_pts)
         else:
-            self.far_wrd_pts=np.array([[tlx+50*x, tly, tlz-50*z] for z in range(4) for x in range(6)])
+            self.far_wrd_pts = np.array([[tlx+50*x, tly, tlz-50*z] for z in range(4) for x in range(6)], dtype=np.float64)
             print('far', self.far_wrd_pts)
 
     def setImagePoints(self, pts, isClose):
@@ -99,7 +99,7 @@ class Calib:
         self.show(canny, 'rotated')
         return canny
 
-    def merge_close_point(self, corners:list, dst_threshold:float=10.):
+    def merge_close_point(self, corners:list, dst_threshold:float=3.):
         """
         corners: [(x,y), (x1,y1), ...]
         """
@@ -122,14 +122,14 @@ class Calib:
         return np.array(new_point_set).reshape(-1,2) if isinstance(corners, np.ndarray) else new_point_set
 
         
-    def findcorner(self, row, col, lower:int, upper:int, vis=True):
+    def findcorner(self, row, col, lower:int, upper:int, vis:bool=True, ptn_type:str='cls'):
         gray = cv2.cvtColor(self.roiImage,cv2.COLOR_BGR2GRAY)
         blur = cv2.GaussianBlur(gray, (5,5), 1)
         
         blur = np.float32(blur)
         h,w = blur.shape
-        dst = cv2.cornerHarris(blur,5,5,0.04)
-        kernel = np.ones((5, 5), np.uint8)
+        dst = cv2.cornerHarris(blur,3,3,0.04)
+        kernel = np.ones((3, 3), np.uint8)
         dst = cv2.dilate(dst,kernel)
         ret, dst = cv2.threshold(dst,0.01*dst.max(),255,0)
         dst = np.uint8(dst)
@@ -145,9 +145,14 @@ class Calib:
         corners = self.remove_out_lier(corners, canny)
         ######
         try:
-            clustered = self.cluster_corners_v2(corners, row, col)
-            idx = [i for idx in clustered for i in idx]
+            idx=None
+            for th in [0.5, 1.0, 1.5, 2.0]:
+                clustered = self.cluster_corners_v2(corners, row, col, thresh=th)
+                idx = [i for idx in clustered for i in idx]
+                if len(idx)==24:
+                    break
             corners = corners[idx]
+
         except Exception as e:
             print(e)
             exit(0)
@@ -158,7 +163,7 @@ class Calib:
                 cv2.line(img, (x, max(y-3,0)),(x, min(y+3, h-1)), [0,0,255], 1)
             self.show(img, 'centroid')
             img = self.roiImage.copy()
-            self.drawPoints(corners, self.roiImage.copy(), 'current')
+            self.drawPoints(corners, self.roiImage.copy(), ptn_type)
         return corners+np.array(self.topleft)
 
     def drawPoints(self, pts, img, pattern):
@@ -178,6 +183,8 @@ class Calib:
         y = corners[:,1]
         u, d, vt = np.linalg.svd(A)
         len_d = len(d)
+        if (d==0).sum():
+            print(d)
         b = u.T@y
         x = vt.T@(b[:len_d]/d)
         return x
@@ -197,11 +204,14 @@ class Calib:
             inlier_mask&=mask
         inlier_idxs, loss = None, None
         if inlier_mask.sum()==ninlier:
-            inlier_idxs = np.nonzero(inlier_mask)[0]
+            try:
+                inlier_idxs = np.nonzero(inlier_mask)[0]
+            except:
+                print(inlier_idxs)
             loss = dist[inlier_mask].sum()
         return inlier_idxs, loss
 
-    def cluster_corners_v2(self, corners, row:int, col:int):
+    def cluster_corners_v2(self, corners, row:int, col:int, thresh:float=1.0):
         """
         """
         np.random.seed(int(time.time()))
@@ -209,34 +219,43 @@ class Calib:
 
         orgidx = [i for i in range(corners.shape[0])]
         mask = np.ones(corners.shape[0], dtype=bool)
-        for i in range(10):
-            min_loss = 99999
-            best_inliers=None
-            for j in range(100):
-                seed = np.random.choice(orgidx,3)
-                line = self.fitline(corners[seed])
-                tmp_inliers, loss = self.getInlierAndLoss(line, corners, col, 1, mask)
-                if (loss is not None):
-                    if (min_loss >= loss):
-                        min_loss = loss
-                        best_inliers=tmp_inliers
-                
-            if best_inliers is not None:
-                orgidx = list(set(orgidx)-set(best_inliers))
-                mask[best_inliers]=0
-                tmp = [[id, x] for id, x in zip(best_inliers, corners[best_inliers,0])]
-                tmp = sorted(tmp, key = lambda x: x[1])
-                best_inliers = [i[0] for i in tmp]
-                clusters.append([best_inliers,corners[best_inliers,1].mean()])
+        try:
+            for i in range(10):
+                min_loss = 99999
+                best_inliers=None
+                best_line=None
+                for j in range(100):
+                    seed = np.random.choice(orgidx,2, replace=False)
+                    try:
+                        line = self.fitline(corners[seed])
+                    except:
+                        print(seed)
+                    tmp_inliers, loss = self.getInlierAndLoss(line, corners, col, thresh, mask)
+                    if (loss is not None):
+                        if (min_loss >= loss):
+                            min_loss = loss
+                            best_inliers=tmp_inliers
+                            best_line=line
+                    
+                if best_inliers is not None:
+                    orgidx = list(set(orgidx)-set(best_inliers))
+                    mask[best_inliers]=0
+                    tmp = [[id, x] for id, x in zip(best_inliers, corners[best_inliers,0])]
+                    tmp = sorted(tmp, key = lambda x: x[1])
+                    best_inliers = [i[0] for i in tmp]
+                    clusters.append([best_inliers,corners[best_inliers,1].mean(),best_line])
 
+                if len(clusters) >=row:
+                    break
+        except:
+            print('s')
                 # img = self.roiImage.copy()
                 # h,w,_ = img.shape
                 # for x,y in corners[best_inliers].astype(np.int32):
                 #     cv2.line(img, (max(x-3,0), y), (min(x+3,w-1),y), [0,255,0], 1)
                 #     cv2.line(img, (x, max(y-3,0)),(x, min(y+3, h-1)), [0,255,0], 1)
                 # self.show(img, f'corner{i}')
-                # if len(clusters) >=row:
-                #     break
+
         # sort cluster by point y coordinate
         clusters=sorted(clusters, key=lambda x: x[1])
         return [idxs[0] for idxs in clusters]
@@ -380,6 +399,7 @@ class Calib:
             self.far_wrd_pts is not None:
             img_points  = np.append(self.cls_img_pts, self.far_img_pts, axis=0)
             wrd_points = np.append(self.cls_wrd_pts, self.far_wrd_pts, axis=0)
+            wrd_points = wrd_points.astype(img_points.dtype)
             #img_points  = np.array(cls_points, dtype=np.float32).reshape(-1,2)
             ret, self.rvec, self.tvec = cv2.solvePnP(wrd_points, img_points, k, distCoef, flags=cv2.SOLVEPNP_ITERATIVE)
             return ret

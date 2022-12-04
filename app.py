@@ -19,7 +19,7 @@ class QImageViewer(QMainWindow):
         hlayout = QHBoxLayout()
         self.cls = QRadioButton('close')
         self.far = QRadioButton('far')
-        self.btn1 = QPushButton('do')
+        self.btn1 = QPushButton('findconer')
         self.btn1.clicked.connect(self.findCorner)
         self.btn2 = QPushButton('solve')
         self.btn2.clicked.connect(self.solvePnp)
@@ -101,14 +101,14 @@ class QImageViewer(QMainWindow):
     def findCorner(self):
         if self.cls.isChecked():
             self.view.calib.cls_img = self.view.calib.getImage().copy()
-            img_corners = self.view.calib.findcorner(4,6, self.lower_threshold, self.upper_threshold, vis=True)
+            img_corners = self.view.calib.findcorner(4,6, self.lower_threshold, self.upper_threshold, vis=True, ptn_type='close')
             if img_corners is not None:
                 self.view.calib.setImagePoints(img_corners,'close')
                 self.view.calib.cls_top_left = np.array(self.view.calib.topleft)
             
         elif self.far.isChecked():
             self.view.calib.far_img = self.view.calib.getImage().copy()
-            img_corners = self.view.calib.findcorner(4,6, self.lower_threshold, self.upper_threshold, vis=True)
+            img_corners = self.view.calib.findcorner(4,6, self.lower_threshold, self.upper_threshold, vis=True, ptn_type='far')
             if img_corners is not None:
                 self.view.calib.setImagePoints(img_corners,'far')
                 self.view.calib.far_top_left = np.array(self.view.calib.topleft)
@@ -128,7 +128,7 @@ class QImageViewer(QMainWindow):
         if res:
             self.view.calib.get_translation()
             self.view.calib.display(k, distCoef)
-            new_filename = '1109'+os.path.basename(fileName)
+            new_filename = 'ext_'+os.path.basename(fileName)
             # val = input('save?(yes:y, no:n')
             self.view.calib.output_result(cam, new_filename)
 
@@ -138,8 +138,6 @@ class QImageViewer(QMainWindow):
         # far_img = self.view.calib.far_img
         # self.view.calib.drawPoints(cls_pts, cls_img, 'cls')
         # self.view.calib.drawPoints(far_pts, far_img, 'far')
-
-
 
     def reset(self):
         if self.cls.isChecked():
